@@ -1604,45 +1604,103 @@ class ShortsHorizontalFeed {
     startAutoRefresh() { setInterval(async () => { await this.refreshFeed(); }, 20 * 60 * 1000); }
 }
 
-// ==================== YOUTUBE-STYLE PROMPTS WITH MARKETPLACE ====================
+// ==================== YOUTUBE-STYLE PROMPTS ====================
+// Supports two view modes:
+//   • 'horizontal' (default) → vertical stack of horizontal rows
+//   • 'mixed'                → vertical cards + interspersed horizontal rows
 class YouTubeStylePrompts {
     constructor() {
         this.currentPage = 1;
         this.isLoading = false;
         this.hasMore = true;
-        this.promptsPerPage = 12;
+        this.promptsPerPage = 40;          // 4 rows × 10 items in horizontal mode
+        this.itemsPerRow = 10;
         this.loadedPrompts = new Set();
         this.filteredPrompts = null;
+        this.viewMode = 'horizontal';      // <-- default view
+        this.rowTitles = [
+            'Featured AI Prompts',
+            'Trending Creations',
+            'Discover More Prompts',
+            'Popular AI Magic',
+            'Must-See Reels & Prompts',
+            'Handpicked For You',
+            'Creative Inspiration',
+            'More Amazing Prompts',
+            'Explore AI Showcase',
+            'Fresh From The Community'
+        ];
         this.init();
     }
     init() {
-        this.injectCriticalCSS();
         this.setupInfiniteScroll();
+        this.createViewToggleButton();
         this.loadInitialPrompts();
         this.setupEngagementListeners();
-        console.log('YouTubeStylePrompts initialized with marketplace features');
+        console.log('YouTubeStylePrompts initialized | mode =', this.viewMode);
     }
-    injectCriticalCSS() {
-        // (CSS is already in index.html, but we inject it for completeness)
-        // This is a placeholder – the actual CSS is in the HTML file.
+
+    // ---------- VIEW TOGGLE ----------
+    createViewToggleButton() {
+        if (document.getElementById('viewToggleBtn')) {
+            this.updateViewToggleButton();
+            return;
+        }
+        const btn = document.createElement('button');
+        btn.id = 'viewToggleBtn';
+        btn.className = 'view-toggle-btn';
+        btn.innerHTML = '<i class="fas fa-th-large"></i> <span class="view-toggle-label">Cards View</span>';
+        btn.addEventListener('click', () => this.toggleViewMode());
+        document.body.appendChild(btn);
+        this.updateViewToggleButton();
     }
+    updateViewToggleButton() {
+        const btn = document.getElementById('viewToggleBtn');
+        if (!btn) return;
+        const icon = btn.querySelector('i');
+        const label = btn.querySelector('.view-toggle-label');
+        if (this.viewMode === 'horizontal') {
+            icon.className = 'fas fa-th-large';
+            label.textContent = 'Cards View';
+            btn.title = 'Switch to Cards + Rows view';
+        } else {
+            icon.className = 'fas fa-th-list';
+            label.textContent = 'Rows Only';
+            btn.title = 'Switch to Horizontal Rows view';
+        }
+    }
+    toggleViewMode() {
+        this.viewMode = this.viewMode === 'horizontal' ? 'mixed' : 'horizontal';
+        this.updateViewToggleButton();
+        this.loadedPrompts.clear();
+        this.currentPage = 1;
+        this.hasMore = true;
+
+        if (this.filteredPrompts && this.filteredPrompts.length > 0) {
+            this.displayPrompts(this.filteredPrompts.slice(0, this.promptsPerPage), true);
+        } else {
+            this.loadInitialPrompts();
+        }
+        showNotification(
+            this.viewMode === 'horizontal'
+                ? 'Switched to Rows view'
+                : 'Switched to Cards + Rows view',
+            'info'
+        );
+    }
+
+    // ---------- INFINITE SCROLL ----------
     setupInfiniteScroll() {
         let ticking = false;
         const checkScroll = () => {
             if (this.isLoading || !this.hasMore) return;
             const scrollPosition = window.innerHeight + window.scrollY;
             const pageHeight = document.documentElement.scrollHeight - 100;
-            if (scrollPosition >= pageHeight) {
-                console.log('Loading more prompts...');
-                this.loadMorePrompts();
-            }
+            if (scrollPosition >= pageHeight) this.loadMorePrompts();
         };
         window.addEventListener('scroll', () => {
             if (!ticking) {
-                requestAnimationFrame(() => {
-                    checkScroll();
-                    ticking = false;
-                });
+                requestAnimationFrame(() => { checkScroll(); ticking = false; });
                 ticking = true;
             }
         }, { passive: true });
@@ -1650,25 +1708,22 @@ class YouTubeStylePrompts {
     }
     checkScrollPosition() {
         const scrollPosition = window.innerHeight + window.scrollY;
-        const pageHeight = document.documentElement.scrollHeight;
-        if (scrollPosition >= pageHeight - 200 && this.hasMore && !this.isLoading) {
+        if (scrollPosition >= document.documentElement.scrollHeight - 200 && this.hasMore && !this.isLoading) {
             this.loadMorePrompts();
         }
     }
+
+    // ---------- LOADING ----------
     async loadInitialPrompts() {
-        const promptsContainer = document.getElementById('promptsContainer');
-        if (!promptsContainer) {
-            console.error('Prompts container not found');
-            return;
-        }
-        promptsContainer.innerHTML = '';
-        promptsContainer.className = 'shorts-container';
-        promptsContainer.innerHTML = this.createLoadingShorts();
+        const container = document.getElementById('promptsContainer');
+        if (!container) { console.error('Prompts container not found'); return; }
+        container.className = 'horizontal-feeds-container';
+        container.innerHTML = `<div class="feeds-loading-row"><div class="spinner"></div><span>Loading prompts...</span></div>`;
         try {
             await this.loadAllPrompts();
             const olderPrompts = this.getOlderPrompts();
             const initialPrompts = olderPrompts.slice(0, this.promptsPerPage);
-            console.log(`Loaded ${initialPrompts.length} older prompts for vertical feed`);
+            this.currentPage = 1;
             this.displayPrompts(initialPrompts, true);
         } catch (error) {
             console.error('Error loading initial prompts:', error);
@@ -1713,8 +1768,9 @@ class YouTubeStylePrompts {
                     purchasedBy: prompt.purchasedBy || []
                 }));
                 lastPromptUpdate = now;
-                console.log(`Loaded ${allPrompts.length} prompts for vertical feed`);
-            } else throw new Error('Failed to fetch prompts');
+            } else {
+                throw new Error('Failed to fetch prompts');
+            }
         } catch (error) {
             console.error('API fetch error:', error);
             if (allPrompts.length === 0) allPrompts = [];
@@ -1726,18 +1782,15 @@ class YouTubeStylePrompts {
         return allPrompts.filter(prompt => {
             if (!prompt || !prompt.createdAt) return true;
             try {
-                let promptDate;
-                if (typeof prompt.createdAt === 'string') promptDate = new Date(prompt.createdAt);
-                else if (prompt.createdAt.toDate && typeof prompt.createdAt.toDate === 'function') promptDate = prompt.createdAt.toDate();
-                else promptDate = new Date();
-                return promptDate <= twentyFourHoursAgo;
-            } catch (error) { return true; }
+                let d;
+                if (typeof prompt.createdAt === 'string') d = new Date(prompt.createdAt);
+                else if (prompt.createdAt.toDate) d = prompt.createdAt.toDate();
+                else d = new Date();
+                return d <= twentyFourHoursAgo;
+            } catch { return true; }
         }).sort((a, b) => {
-            try {
-                const dateA = a.createdAt ? new Date(a.createdAt) : new Date();
-                const dateB = b.createdAt ? new Date(b.createdAt) : new Date();
-                return dateB - dateA;
-            } catch (error) { return 0; }
+            try { return new Date(b.createdAt) - new Date(a.createdAt); }
+            catch { return 0; }
         });
     }
     async loadMorePrompts() {
@@ -1750,7 +1803,6 @@ class YouTubeStylePrompts {
             const startIndex = this.currentPage * this.promptsPerPage;
             const nextPrompts = olderPrompts.slice(startIndex, startIndex + this.promptsPerPage);
             if (nextPrompts.length > 0) {
-                console.log(`Displaying ${nextPrompts.length} more older prompts`);
                 this.displayPrompts(nextPrompts, false);
                 this.currentPage++;
                 setTimeout(() => this.checkScrollPosition(), 500);
@@ -1763,19 +1815,107 @@ class YouTubeStylePrompts {
             console.error('Error loading more prompts:', error);
             this.hideLoadingIndicator();
             showNotification('Failed to load more prompts', 'error');
-        } finally { this.isLoading = false; }
+        } finally {
+            this.isLoading = false;
+        }
     }
-    createHorizontalFeed(prompts, index) {
+
+    // ---------- DISPATCH ----------
+    displayPrompts(prompts, isInitial) {
+        if (this.viewMode === 'horizontal') this.displayHorizontalOnly(prompts, isInitial);
+        else this.displayMixed(prompts, isInitial);
+    }
+
+    // ==================== HORIZONTAL-ONLY (default) ====================
+    displayHorizontalOnly(prompts, isInitial) {
+        const container = document.getElementById('promptsContainer');
+        if (!container) return;
+        container.className = 'horizontal-feeds-container';
+        if (isInitial) {
+            container.innerHTML = '';
+            this.loadedPrompts.clear();
+        } else {
+            this.hideLoadingIndicator();
+        }
+        if (!prompts || prompts.length === 0) { this.showNoResults(); return; }
+
+        const newPrompts = prompts.filter(p => p && !this.loadedPrompts.has(p.id));
+        if (newPrompts.length === 0) return;
+
+        const existingRows = container.querySelectorAll('.vertical-feed-row').length;
+
+        for (let i = 0; i < newPrompts.length; i += this.itemsPerRow) {
+            const rowPrompts = newPrompts.slice(i, i + this.itemsPerRow);
+            if (rowPrompts.length === 0) continue;
+            const rowIndex = existingRows + Math.floor(i / this.itemsPerRow);
+            const title = this.rowTitles[rowIndex % this.rowTitles.length];
+            const feed = this.createHorizontalFeedRow(rowPrompts, rowIndex, title);
+            container.appendChild(feed);
+            rowPrompts.forEach(p => this.loadedPrompts.add(p.id));
+            setTimeout(() => this.initHorizontalFeedControls(feed), 100);
+        }
+        console.log(`[horizontal] rendered ${existingRows + Math.ceil(newPrompts.length / this.itemsPerRow)} rows`);
+    }
+
+    // ==================== MIXED (vertical cards + horizontal rows) ====================
+    displayMixed(prompts, isInitial) {
+        const container = document.getElementById('promptsContainer');
+        if (!container) return;
+        container.className = 'horizontal-feeds-container';
+        if (isInitial) {
+            container.innerHTML = '';
+            this.loadedPrompts.clear();
+        } else {
+            this.hideLoadingIndicator();
+        }
+        if (!prompts || prompts.length === 0) { this.showNoResults(); return; }
+
+        const newPrompts = prompts.filter(p => p && !this.loadedPrompts.has(p.id));
+        if (newPrompts.length === 0) return;
+
+        let globalIndex = 0;
+        const existingChildren = container.children.length;
+
+        // Every 4 vertical cards → 1 horizontal "recommended" row
+        for (let i = 0; i < newPrompts.length; i += 4) {
+            const verticalPrompts = newPrompts.slice(i, i + 4);
+
+            verticalPrompts.forEach((prompt) => {
+                if (!prompt || this.loadedPrompts.has(prompt.id)) return;
+                const el = this.createShortsPrompt(prompt, globalIndex);
+                if (el) {
+                    container.appendChild(el);
+                    this.loadedPrompts.add(prompt.id);
+                    globalIndex++;
+                }
+            });
+
+            if (i + 4 < newPrompts.length) {
+                const randomPrompts = this.getRandomPrompts(10, newPrompts.slice(i + 4), true);
+                if (randomPrompts.length > 0) {
+                    const rowIndex = existingChildren + Math.floor(i / 4);
+                    const title = this.rowTitles[rowIndex % this.rowTitles.length];
+                    const feed = this.createHorizontalFeedRow(randomPrompts, rowIndex, title);
+                    container.appendChild(feed);
+                    setTimeout(() => this.initHorizontalFeedControls(feed), 100);
+                }
+            }
+        }
+        setTimeout(() => this.animatePromptsIn(), 50);
+        console.log(`[mixed] rendered ${this.loadedPrompts.size} vertical cards`);
+    }
+
+    // ---------- ROW BUILDER (shared) ----------
+    createHorizontalFeedRow(prompts, index, title) {
         const horizontalFeed = document.createElement('div');
-        horizontalFeed.className = 'horizontal-feed-section';
+        horizontalFeed.className = 'horizontal-feed-section vertical-feed-row';
         const videoCount = prompts.filter(p => p.fileType === 'video' || p.videoUrl).length;
-        const videoIndicator = videoCount > 0 ? `<span class="video-count-badge"><i class="fas fa-video"></i> ${videoCount} Reels</span>` : '';
+        const videoIndicator = videoCount > 0
+            ? `<span class="video-count-badge"><i class="fas fa-video"></i> ${videoCount} Reels</span>`
+            : '';
         horizontalFeed.innerHTML = `
             <div class="horizontal-feed-header">
-                <h3>
-                    More Prompts You Might Like
-                    ${videoIndicator}
-                </h3>
+                <h3>${title}${videoIndicator}</h3>
                 <div class="horizontal-controls">
                     <button class="horizontal-control-btn prev-horizontal" onclick="scrollHorizontalFeed(this, -1)">
                         <i class="fas fa-chevron-left"></i>
@@ -1785,9 +1925,7 @@ class YouTubeStylePrompts {
                     </button>
                 </div>
             </div>
-            <div class="horizontal-feed-track" id="horizontalFeed${index}">
-            </div>
-        `;
+            <div class="horizontal-feed-track" id="horizontalFeed${index}"></div>`;
         const track = horizontalFeed.querySelector('.horizontal-feed-track');
         prompts.forEach(prompt => {
             const item = this.createHorizontalPromptItem(prompt);
@@ -1795,28 +1933,26 @@ class YouTubeStylePrompts {
         });
         return horizontalFeed;
     }
-    // ===== MODIFIED: createHorizontalPromptItem with channel =====
+
+    // ---------- HORIZONTAL ITEM (shared) ----------
     createHorizontalPromptItem(prompt) {
         const safePrompt = prompt || {};
         const promptId = safePrompt.id || 'unknown';
         const title = safePrompt.title || 'Untitled Prompt';
         const imageUrl = safePrompt.thumbnailUrl || safePrompt.imageUrl || 'https://via.placeholder.com/200x150/4e54c8/white?text=Prompt';
         const views = safePrompt.views || 0;
-        const isVideo = safePrompt.fileType === 'video' || safePrompt.videoUrl || safePrompt.mediaUrl?.includes('video');
+        const likes = safePrompt.likes || 0;
+        const isVideo = safePrompt.fileType === 'video' || safePrompt.videoUrl || (safePrompt.mediaUrl?.includes('video'));
         const price = safePrompt.price || 0;
         const isPaid = price > 0;
         const userId = safePrompt.userId || null;
         const userName = safePrompt.userName || 'Anonymous';
 
-        // Channel info (cached)
         let channelInfo = { hasChannel: false, displayName: null };
         if (userId) {
             const cached = channelCache.get(userId);
-            if (cached && (Date.now() - cached.timestamp < CHANNEL_CACHE_TTL)) {
-                channelInfo = cached.data;
-            } else {
-                getChannelInfo(userId); // background fetch
-            }
+            if (cached && (Date.now() - cached.timestamp < CHANNEL_CACHE_TTL)) channelInfo = cached.data;
+            else getChannelInfo(userId);
         }
         const displayNameHTML = getChannelLinkHTML(channelInfo, userName);
 
@@ -1829,7 +1965,7 @@ class YouTubeStylePrompts {
         item.setAttribute('data-user-id', userId || '');
 
         item.addEventListener('click', (e) => {
-            if (!e.target.closest('.view-prompt-btn')) {
+            if (!e.target.closest('.view-prompt-btn') && !e.target.closest('.engagement-action')) {
                 if (isVideo) this.openShortsPlayer(promptId);
                 else this.openPromptPage(promptId);
             }
@@ -1838,23 +1974,23 @@ class YouTubeStylePrompts {
         const imageDiv = document.createElement('div');
         imageDiv.className = 'horizontal-prompt-image';
         const img = document.createElement('img');
-        img.src = imageUrl;
-        img.alt = title;
-        img.loading = 'lazy';
-        img.onerror = function() { this.src = 'https://via.placeholder.com/200x150/4e54c8/white?text=Prompt'; };
+        img.src = imageUrl; img.alt = title; img.loading = 'lazy';
+        img.onerror = function () { this.src = 'https://via.placeholder.com/200x150/4e54c8/white?text=Prompt'; };
         imageDiv.appendChild(img);
+
         const priceBadge = document.createElement('div');
         priceBadge.className = `price-badge ${!isPaid ? 'free' : ''}`;
         priceBadge.innerHTML = isPaid ? `<i class="fas fa-rupee-sign"></i> ${price}` : '<i class="fas fa-gift"></i> Free';
         imageDiv.appendChild(priceBadge);
+
         if (isVideo) {
             const badge = document.createElement('div');
             badge.className = 'video-reel-badge';
             badge.innerHTML = '<i class="fas fa-play"></i> Reel';
             imageDiv.appendChild(badge);
             if (window.videoHoverManager) {
-                const hoverVideoContainer = window.videoHoverManager.createHoverVideoElement(safePrompt);
-                if (hoverVideoContainer) imageDiv.appendChild(hoverVideoContainer);
+                const hv = window.videoHoverManager.createHoverVideoElement(safePrompt);
+                if (hv) imageDiv.appendChild(hv);
             }
         } else {
             const badge = document.createElement('div');
@@ -1862,6 +1998,20 @@ class YouTubeStylePrompts {
             badge.innerHTML = '<i class="fas fa-image"></i> Prompt';
             imageDiv.appendChild(badge);
         }
+
+        const engagementOverlay = document.createElement('div');
+        engagementOverlay.className = 'horizontal-engagement-overlay';
+        engagementOverlay.innerHTML = `
+            <button class="engagement-action like-btn" data-prompt-id="${promptId}" title="Like">
+                <i class="far fa-heart"></i>
+                <span class="likes-count engagement-count">${this.formatCount(likes)}</span>
+            </button>
+            <button class="engagement-action share-btn" data-prompt-id="${promptId}" title="Share">
+                <i class="fas fa-share"></i>
+                <span class="engagement-count">Share</span>
+            </button>`;
+        imageDiv.appendChild(engagementOverlay);
+
         const viewsDiv = document.createElement('div');
         viewsDiv.className = 'horizontal-prompt-views';
         viewsDiv.innerHTML = `<i class="fas fa-eye"></i> ${this.formatCount(views)}`;
@@ -1872,10 +2022,10 @@ class YouTubeStylePrompts {
         const titleDiv = document.createElement('div');
         titleDiv.className = 'horizontal-prompt-title';
         titleDiv.textContent = title.substring(0, 40) + (title.length > 40 ? '...' : '');
-        // Creator line with channel
         const creatorDiv = document.createElement('div');
-        creatorDiv.style.cssText = 'font-size: 0.8rem; color: #666; margin-bottom: 4px;';
+        creatorDiv.style.cssText = 'font-size:0.8rem;color:#666;margin-bottom:4px;';
         creatorDiv.innerHTML = displayNameHTML;
+
         const button = document.createElement('button');
         button.className = 'view-prompt-btn';
         button.setAttribute('data-prompt-id', promptId);
@@ -1887,124 +2037,45 @@ class YouTubeStylePrompts {
         button.setAttribute('data-user', userName);
         button.onclick = async (e) => {
             e.stopPropagation();
-            if (isVideo) {
-                this.openShortsPlayer(promptId);
+            if (isVideo) { this.openShortsPlayer(promptId); return; }
+            if (isPaid) {
+                showBuyPromptModal({
+                    id: promptId,
+                    title: title,
+                    promptText: safePrompt.promptText || '',
+                    imageUrl: imageUrl,
+                    price: price,
+                    userName: safePrompt.userName || 'Anonymous'
+                });
             } else {
-                if (isPaid) {
-                    const promptData = {
-                        id: promptId,
-                        title: title,
-                        promptText: safePrompt.promptText || '',
-                        imageUrl: imageUrl,
-                        price: price,
-                        userName: safePrompt.userName || 'Anonymous'
-                    };
-                    showBuyPromptModal(promptData);
-                } else {
-                    this.openPromptPage(promptId);
-                }
+                this.openPromptPage(promptId);
             }
         };
         button.textContent = isVideo ? 'Watch Reel' : (isPaid ? `Buy for ₹${price}` : 'View Prompt');
 
-        infoDiv.appendChild(titleDiv);
-        infoDiv.appendChild(creatorDiv);
-        infoDiv.appendChild(button);
-
-        // ===== ADD SUBSCRIBE BUTTON =====
         const subscribeBtn = document.createElement('button');
         subscribeBtn.className = 'subscribe-channel-btn';
         subscribeBtn.setAttribute('data-channel-user-id', userId || '');
         subscribeBtn.setAttribute('data-channel-name', userName);
         subscribeBtn.innerHTML = '<i class="fas fa-bell"></i> <span class="subscribe-text">Subscribe</span> <span class="subscribe-count">0</span>';
-        subscribeBtn.onclick = async function(e) {
-            e.preventDefault();
-            e.stopPropagation();
+        subscribeBtn.onclick = async function (e) {
+            e.preventDefault(); e.stopPropagation();
             if (typeof window.handleSubscribeFromCard === 'function') {
-                await handleSubscribeFromCard(e, this);
+                await window.handleSubscribeFromCard(e, this);
             }
         };
+
+        infoDiv.appendChild(titleDiv);
+        infoDiv.appendChild(creatorDiv);
+        infoDiv.appendChild(button);
         infoDiv.appendChild(subscribeBtn);
 
         item.appendChild(imageDiv);
         item.appendChild(infoDiv);
-
         return item;
     }
-    getRandomPrompts(count, excludePrompts = [], prioritizeVideos = true) {
-        const excludeIds = new Set(excludePrompts.map(p => p.id));
-        const availablePrompts = allPrompts.filter(prompt => prompt && !excludeIds.has(prompt.id));
-        if (availablePrompts.length === 0) return [];
-        if (prioritizeVideos) {
-            const videos = availablePrompts.filter(p => p.fileType === 'video' || p.videoUrl);
-            const images = availablePrompts.filter(p => p.fileType !== 'video' && !p.videoUrl);
-            const videoCount = Math.min(Math.max(2, Math.floor(count * 0.3)), videos.length, count);
-            const shuffledVideos = [...videos].sort(() => 0.5 - Math.random());
-            let selectedPrompts = shuffledVideos.slice(0, videoCount);
-            const remainingCount = count - selectedPrompts.length;
-            if (remainingCount > 0 && images.length > 0) {
-                const shuffledImages = [...images].sort(() => 0.5 - Math.random());
-                selectedPrompts = [...selectedPrompts, ...shuffledImages.slice(0, remainingCount)];
-            }
-            return selectedPrompts.slice(0, count);
-        } else {
-            const shuffled = [...availablePrompts].sort(() => 0.5 - Math.random());
-            return shuffled.slice(0, count);
-        }
-    }
-    displayPrompts(prompts, isInitial) {
-        const promptsContainer = document.getElementById('promptsContainer');
-        if (!promptsContainer) return;
-        promptsContainer.className = 'shorts-container';
-        if (isInitial) {
-            promptsContainer.innerHTML = '';
-            this.loadedPrompts.clear();
-        } else {
-            this.hideLoadingIndicator();
-        }
-        if (!prompts || prompts.length === 0) {
-            this.showNoResults();
-            return;
-        }
-        const groupedPrompts = [];
-        for (let i = 0; i < prompts.length; i += 4) {
-            const verticalPrompts = prompts.slice(i, i + 4);
-            groupedPrompts.push(verticalPrompts);
-            if (i + 4 < prompts.length) {
-                const randomPrompts = this.getRandomPrompts(10, prompts.slice(i + 4), true);
-                groupedPrompts.push({ type: 'horizontal', prompts: randomPrompts, index: i / 4 });
-            }
-        }
-        let globalIndex = 0;
-        groupedPrompts.forEach((group, groupIndex) => {
-            if (group.type === 'horizontal') {
-                const horizontalFeed = this.createHorizontalFeed(group.prompts, group.index);
-                promptsContainer.appendChild(horizontalFeed);
-                setTimeout(() => { this.initHorizontalFeedControls(horizontalFeed); }, 100);
-            } else {
-                group.forEach((prompt, indexInGroup) => {
-                    if (!prompt || this.loadedPrompts.has(prompt.id)) return;
-                    const promptElement = this.createShortsPrompt(prompt, globalIndex);
-                    if (promptElement) {
-                        promptsContainer.appendChild(promptElement);
-                        this.loadedPrompts.add(prompt.id);
-                        globalIndex++;
-                    }
-                });
-            }
-        });
-        setTimeout(() => { this.animatePromptsIn(); }, 50);
-        console.log(`Displayed mixed feed with ${this.loadedPrompts.size} vertical prompts`);
-    }
-    initHorizontalFeedControls(horizontalFeed) {
-        const track = horizontalFeed.querySelector('.horizontal-feed-track');
-        const controls = horizontalFeed.querySelector('.horizontal-controls');
-        if (track && controls && window.horizontalFeedManager) {
-            const feedId = `horizontal-feed-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-            window.horizontalFeedManager.addFeed(track, controls, feedId);
-        }
-    }
-    // ===== MODIFIED: createShortsPrompt with channel and subscribe button =====
+
+    // ---------- VERTICAL CARD (used in mixed mode) ----------
     createShortsPrompt(prompt, index) {
         const safePrompt = prompt || {};
         const promptId = safePrompt.id || `unknown-${index}`;
@@ -2019,23 +2090,12 @@ class YouTubeStylePrompts {
         const isVideo = safePrompt.fileType === 'video' || safePrompt.videoUrl;
         const price = safePrompt.price || 0;
         const isPaid = price > 0;
-        const createdAt = safePrompt.createdAt || new Date().toISOString();
 
-        // Get channel info (cached)
         let channelInfo = { hasChannel: false, displayName: null };
         if (userId) {
             const cached = channelCache.get(userId);
-            if (cached && (Date.now() - cached.timestamp < CHANNEL_CACHE_TTL)) {
-                channelInfo = cached.data;
-            } else {
-                // Trigger async fetch in background
-                getChannelInfo(userId).then(info => {
-                    // Update all cards for this user (optional)
-                    document.querySelectorAll(`[data-user-id="${userId}"] .channel-name-placeholder`).forEach(el => {
-                        el.innerHTML = getChannelLinkHTML(info, userName);
-                    });
-                });
-            }
+            if (cached && (Date.now() - cached.timestamp < CHANNEL_CACHE_TTL)) channelInfo = cached.data;
+            else getChannelInfo(userId);
         }
         const displayNameHTML = getChannelLinkHTML(channelInfo, userName);
 
@@ -2050,122 +2110,109 @@ class YouTubeStylePrompts {
         promptDiv.style.transform = 'translateY(20px)';
         promptDiv.style.transition = `opacity 0.3s ease ${index * 0.05}s, transform 0.3s ease ${index * 0.05}s`;
 
-        const priceBadge = isPaid 
+        const priceBadge = isPaid
             ? `<span class="price-badge"><i class="fas fa-rupee-sign"></i> ${price}</span>`
             : `<span class="price-badge free"><i class="fas fa-gift"></i> Free</span>`;
 
         promptDiv.innerHTML = `
-            <div class="shorts-video-container ${isVideo ? 'video-hover-container' : ''}" 
-                 ${isVideo ? 'tabindex="0" role="button" aria-label="Play video reel"' : ''}>
-                <img src="${imageUrl}" 
-                     alt="${title}"
-                     class="shorts-image"
-                     loading="lazy"
-                     onerror="this.src='https://via.placeholder.com/300x500/4e54c8/white?text=AI+Image'">
+            <div class="shorts-video-container ${isVideo ? 'video-hover-container' : ''}">
+                <img src="${imageUrl}" alt="${title}" class="shorts-image" loading="lazy"
+                    onerror="this.src='https://via.placeholder.com/300x500/4e54c8/white?text=AI+Image'">
                 ${priceBadge}
                 ${isVideo ? '<div class="video-reel-badge"><i class="fas fa-play"></i> Reel</div>' : ''}
-                
                 <div class="shorts-engagement">
                     <button class="engagement-action like-btn" data-prompt-id="${promptId}" title="Like">
                         <i class="far fa-heart"></i>
                         <span class="engagement-count likes-count">${this.formatCount(likes)}</span>
                     </button>
-                    <button class="engagement-action reuse-btn" data-prompt-id="${promptId}" title="Reuse this prompt">
-                        <i class="fas fa-redo"></i>
-                        <span class="engagement-count">Reuse</span>
-                    </button>
                     <button class="engagement-action share-btn" data-prompt-id="${promptId}" title="Share">
                         <i class="fas fa-share"></i>
                         <span class="engagement-count">Share</span>
                     </button>
-                    <a href="/prompt/${promptId}" class="engagement-action view-btn" target="_blank" title="View details">
+                    <a href="/prompt/${promptId}" class="engagement-action view-btn" target="_blank" title="View">
                         <i class="fas fa-expand"></i>
-                        <span class="engagement-count views-count">${this.formatCount(views)}</span>
+                        <span class="engagement-count">${this.formatCount(views)}</span>
                     </a>
                 </div>
             </div>
-            
             <div class="shorts-info">
-                <div class="shorts-prompt-text">
-                    ${promptText.length > 120 ? promptText.substring(0, 120) + '...' : promptText}
-                </div>
+                <div class="shorts-prompt-text">${promptText.length > 120 ? promptText.substring(0, 120) + '...' : promptText}</div>
                 <div class="shorts-meta">
                     <span class="channel-name-placeholder">${displayNameHTML}</span>
                     <span>${this.formatCount(views)} views</span>
                 </div>
-                <!-- ===== SUBSCRIBE BUTTON ===== -->
-                <div class="channel-subscribe-row" style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
-                    <button class="subscribe-channel-btn" data-channel-user-id="${userId || ''}" data-channel-name="${safePrompt.userName || 'Anonymous'}" onclick="handleSubscribeFromCard(event, this)">
-                        <i class="fas fa-bell"></i> 
-                        <span class="subscribe-text">Subscribe</span>
-                        <span class="subscribe-count">0</span>
-                    </button>
-                </div>
                 <div class="prompt-actions">
-                    <button class="copy-prompt-btn" data-prompt-id="${promptId}" data-prompt-text="${promptText.replace(/"/g, '&quot;')}" data-price="${price}" data-is-paid="${isPaid}" data-title="${title}" data-image="${imageUrl}" data-user="${userName}">
+                    <button class="copy-prompt-btn" data-prompt-id="${promptId}">
                         <i class="fas fa-copy"></i> ${isPaid ? `Buy for ₹${price}` : 'Copy Prompt'}
                     </button>
-                    <span style="font-size: 11px; color: #888; margin-left: auto;">
-                        #${category}
-                    </span>
+                    <span style="font-size:11px;color:#888;">#${category}</span>
                 </div>
             </div>
         `;
 
-        // Event listeners (same as original)
         const copyBtn = promptDiv.querySelector('.copy-prompt-btn');
         if (copyBtn) {
             copyBtn.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                const promptData = {
-                    id: promptId,
-                    title: title,
-                    promptText: promptText,
-                    imageUrl: imageUrl,
-                    price: price,
-                    userName: userName
-                };
-                await handlePromptCopy(promptData, copyBtn);
+                await handlePromptCopy({ id: promptId, title, promptText, imageUrl, price, userName }, copyBtn);
             });
         }
-        if (isVideo && window.videoHoverManager) {
-            const videoContainer = promptDiv.querySelector('.shorts-video-container');
-            const hoverVideoContainer = window.videoHoverManager.createHoverVideoElement(safePrompt);
-            if (hoverVideoContainer) {
-                videoContainer.appendChild(hoverVideoContainer);
-            }
-            const videoElement = hoverVideoContainer?.querySelector('.hover-video-player');
-            if (videoElement) {
-                videoElement.preload = 'metadata';
-                videoContainer.addEventListener('focus', () => { window.videoHoverManager.playHoverVideo(promptDiv); });
-                videoContainer.addEventListener('blur', () => { window.videoHoverManager.pauseHoverVideo(promptDiv); });
-                videoContainer.addEventListener('touchstart', (e) => {
-                    e.preventDefault();
-                    window.videoHoverManager.playHoverVideo(promptDiv);
-                }, { passive: true });
-                videoContainer.addEventListener('mouseenter', () => { window.videoHoverManager.playHoverVideo(promptDiv); });
-                videoContainer.addEventListener('mouseleave', () => { window.videoHoverManager.pauseHoverVideo(promptDiv); });
-                videoElement.setAttribute('playsinline', '');
-                videoElement.setAttribute('webkit-playsinline', '');
-            }
-        }
+
+        const videoContainer = promptDiv.querySelector('.shorts-video-container');
         if (isVideo) {
-            const videoContainer = promptDiv.querySelector('.shorts-video-container');
+            if (window.videoHoverManager) {
+                const hv = window.videoHoverManager.createHoverVideoElement(safePrompt);
+                if (hv) videoContainer.appendChild(hv);
+            }
             videoContainer.addEventListener('click', (e) => {
                 if (!e.target.closest('.engagement-action') && !e.target.closest('.copy-prompt-btn')) {
                     this.openShortsPlayer(promptId);
                 }
             });
+        } else {
+            videoContainer.style.cursor = 'pointer';
+            videoContainer.addEventListener('click', (e) => {
+                if (!e.target.closest('.engagement-action')) {
+                    this.openPromptPage(promptId);
+                }
+            });
         }
+
         return promptDiv;
+    }
+
+    // ---------- MISC ----------
+    initHorizontalFeedControls(horizontalFeed) {
+        const track = horizontalFeed.querySelector('.horizontal-feed-track');
+        const controls = horizontalFeed.querySelector('.horizontal-controls');
+        if (track && controls && window.horizontalFeedManager) {
+            const feedId = `horizontal-feed-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+            window.horizontalFeedManager.addFeed(track, controls, feedId);
+        }
+    }
+    getRandomPrompts(count, excludePrompts = [], prioritizeVideos = true) {
+        const excludeIds = new Set(excludePrompts.map(p => p.id));
+        const available = allPrompts.filter(p => p && !excludeIds.has(p.id));
+        if (available.length === 0) return [];
+        if (prioritizeVideos) {
+            const videos = available.filter(p => p.fileType === 'video' || p.videoUrl);
+            const images = available.filter(p => p.fileType !== 'video' && !p.videoUrl);
+            const videoCount = Math.min(Math.max(2, Math.floor(count * 0.3)), videos.length, count);
+            const shuffledVideos = [...videos].sort(() => 0.5 - Math.random());
+            let selected = shuffledVideos.slice(0, videoCount);
+            const remaining = count - selected.length;
+            if (remaining > 0 && images.length > 0) {
+                selected = [...selected, ...[...images].sort(() => 0.5 - Math.random()).slice(0, remaining)];
+            }
+            return selected.slice(0, count);
+        }
+        return [...available].sort(() => 0.5 - Math.random()).slice(0, count);
     }
     setupEngagementListeners() {
         document.addEventListener('click', async (e) => {
             const likeBtn = e.target.closest('.like-btn');
-            const reuseBtn = e.target.closest('.reuse-btn');
             const shareBtn = e.target.closest('.share-btn');
             if (likeBtn) await this.handleLike(likeBtn);
-            else if (reuseBtn) await this.handleReuse(reuseBtn);
             else if (shareBtn) await this.handleShare(shareBtn);
         });
     }
@@ -2185,66 +2232,15 @@ class YouTubeStylePrompts {
                 body: JSON.stringify({ userId: user.uid, action })
             });
             if (response.ok) {
-                const currentLikes = parseInt(likesCount.textContent) || 0;
-                const newLikes = action === 'like' ? currentLikes + 1 : Math.max(0, currentLikes - 1);
-                likesCount.textContent = this.formatCount(newLikes);
+                const current = parseInt(likesCount.textContent) || 0;
+                const updated = action === 'like' ? current + 1 : Math.max(0, current - 1);
+                likesCount.textContent = this.formatCount(updated);
                 icon.className = action === 'like' ? 'fas fa-heart' : 'far fa-heart';
-                likesCount.classList.add('count-animation');
-                setTimeout(() => likesCount.classList.remove('count-animation'), 300);
                 showNotification(action === 'like' ? 'Prompt liked!' : 'Like removed', 'success');
             }
         } catch (error) {
             console.error('Like error:', error);
             showNotification('Failed to update like', 'error');
-        }
-    }
-    // ===== MODIFIED: handleReuse – copies to AI generator or shows buy modal =====
-    async handleReuse(reuseBtn) {
-        const promptId = reuseBtn.dataset.promptId;
-        if (!promptId || promptId === 'unknown') {
-            showNotification('Invalid prompt', 'error');
-            return;
-        }
-        const prompt = allPrompts.find(p => p.id === promptId);
-        if (!prompt) { showNotification('Prompt not found', 'error'); return; }
-
-        // Check if paid and not purchased
-        const user = await getCurrentUser();
-        let purchased = false;
-        if (prompt.price > 0 && user) {
-            try {
-                const response = await fetch(`/api/check-purchase/${promptId}?userId=${user.uid}`);
-                const data = await response.json();
-                purchased = data.purchased;
-            } catch (error) { console.error('Purchase check error:', error); }
-        }
-        if (prompt.price > 0 && !purchased) {
-            const promptData = {
-                id: prompt.id,
-                title: prompt.title,
-                promptText: prompt.promptText || '',
-                imageUrl: prompt.thumbnailUrl || prompt.imageUrl,
-                price: prompt.price,
-                userName: prompt.userName || 'Anonymous'
-            };
-            showBuyPromptModal(promptData);
-            return;
-        }
-
-        // Free or purchased: copy to AI generator
-        const input = document.getElementById('aiPromptInput');
-        const bar = document.getElementById('aiGeneratorBar');
-        if (input) {
-            input.value = prompt.promptText || '';
-            input.style.height = 'auto';
-            input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-            if (bar && !bar.classList.contains('active')) bar.classList.add('active');
-            input.focus();
-            input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            showNotification('Prompt copied to AI generator!', 'success');
-            trackCopyAction(promptId);
-        } else {
-            showNotification('AI generator not available', 'error');
         }
     }
     async handleShare(shareBtn) {
@@ -2269,69 +2265,20 @@ class YouTubeStylePrompts {
         }
     }
     async copyToClipboard(text) {
-        try { await navigator.clipboard.writeText(text); } catch (error) {
-            const textArea = document.createElement('textarea');
-            textArea.value = text;
-            document.body.appendChild(textArea);
-            textArea.select();
-            document.execCommand('copy');
-            document.body.removeChild(textArea);
+        try { await navigator.clipboard.writeText(text); }
+        catch {
+            const ta = document.createElement('textarea');
+            ta.value = text; document.body.appendChild(ta);
+            ta.select(); document.execCommand('copy');
+            document.body.removeChild(ta);
         }
-    }
-    createLoadingShorts() {
-        const loadingCards = Array(12).fill(0).map((_, i) => {
-            if (i % 5 === 4) {
-                return `
-                    <div class="horizontal-feed-section loading-horizontal" style="opacity: 0; transform: translateY(20px); transition: opacity 0.3s ease ${i * 0.05}s, transform 0.3s ease ${i * 0.05}s">
-                        <div class="horizontal-feed-header">
-                            <div class="loading-text" style="width: 200px; height: 20px; border-radius: 4px;"></div>
-                            <div class="horizontal-controls">
-                                <div class="loading-text" style="width: 40px; height: 40px; border-radius: 50%;"></div>
-                                <div class="loading-text" style="width: 40px; height: 40px; border-radius: 50%;"></div>
-                            </div>
-                        </div>
-                        <div class="horizontal-feed-track">
-                            ${Array(8).fill(0).map(() => `
-                                <div class="horizontal-prompt-item loading-horizontal-item">
-                                    <div class="horizontal-prompt-image loading-text" style="height: 150px;"></div>
-                                    <div class="horizontal-prompt-info">
-                                        <div class="loading-text" style="height: 36px; margin-bottom: 8px; border-radius: 4px;"></div>
-                                        <div class="loading-text" style="height: 32px; border-radius: 20px;"></div>
-                                    </div>
-                                </div>
-                            `).join('')}
-                        </div>
-                    </div>
-                `;
-            } else {
-                return `
-                    <div class="shorts-prompt-card loading-prompt" style="opacity: 0; transform: translateY(20px); transition: opacity 0.3s ease ${i * 0.05}s, transform 0.3s ease ${i * 0.05}s">
-                        <div class="shorts-video-container">
-                            <div class="loading-placeholder"></div>
-                        </div>
-                        <div class="shorts-info">
-                            <div class="shorts-prompt-text loading-text" style="height: 60px; margin-bottom: 10px;"></div>
-                            <div class="shorts-meta">
-                                <span class="loading-text" style="width: 100px; height: 12px; display: inline-block;"></span>
-                                <span class="loading-text" style="width: 80px; height: 12px; display: inline-block;"></span>
-                            </div>
-                            <div class="prompt-actions">
-                                <div class="loading-text" style="width: 120px; height: 32px; border-radius: 20px;"></div>
-                                <div class="loading-text" style="width: 60px; height: 12px; margin-left: auto;"></div>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            }
-        }).join('');
-        return loadingCards;
     }
     showLoadingIndicator() {
         let loader = document.getElementById('infinite-scroll-loader');
         if (!loader) {
             loader = document.createElement('div');
             loader.id = 'infinite-scroll-loader';
-            loader.className = 'loading-shorts';
+            loader.className = 'feeds-loading-row';
             loader.innerHTML = `<div class="spinner"></div><span>Loading more prompts...</span>`;
             document.getElementById('promptsContainer').appendChild(loader);
         }
@@ -2341,96 +2288,90 @@ class YouTubeStylePrompts {
         if (loader) loader.remove();
     }
     showNoMorePrompts() {
-        const promptsContainer = document.getElementById('promptsContainer');
-        if (promptsContainer) {
+        const container = document.getElementById('promptsContainer');
+        if (container) {
             const endMessage = document.createElement('div');
-            endMessage.className = 'loading-shorts';
-            endMessage.innerHTML = `<i class="fas fa-check-circle" style="color: #20bf6b; margin-right: 8px;"></i><span>You've seen all prompts!</span>`;
-            promptsContainer.appendChild(endMessage);
+            endMessage.className = 'feeds-loading-row';
+            endMessage.innerHTML = `<i class="fas fa-check-circle" style="color:#20bf6b;margin-right:8px;"></i><span>You've seen all prompts!</span>`;
+            container.appendChild(endMessage);
         }
     }
     animatePromptsIn() {
-        const prompts = document.querySelectorAll('.shorts-prompt-card, .horizontal-feed-section');
-        prompts.forEach(prompt => {
-            prompt.style.opacity = '1';
-            prompt.style.transform = 'translateY(0)';
+        document.querySelectorAll('.shorts-prompt-card, .horizontal-feed-section.vertical-feed-row').forEach(el => {
+            el.style.opacity = '1';
+            el.style.transform = 'translateY(0)';
         });
     }
     formatCount(count) {
         if (count === undefined || count === null || isNaN(count)) return '0';
-        const numCount = typeof count === 'number' ? count : parseInt(count);
-        if (isNaN(numCount)) return '0';
-        if (numCount >= 1000000) return (numCount / 1000000).toFixed(1) + 'M';
-        if (numCount >= 1000) return (numCount / 1000).toFixed(1) + 'K';
-        return numCount.toString();
+        const n = typeof count === 'number' ? count : parseInt(count);
+        if (isNaN(n)) return '0';
+        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+        return n.toString();
     }
     showErrorState() {
-        const promptsContainer = document.getElementById('promptsContainer');
-        if (promptsContainer) {
-            promptsContainer.innerHTML = `
-                <div style="text-align: center; padding: 40px; color: #666;">
-                    <i class="fas fa-exclamation-triangle" style="font-size: 3rem; margin-bottom: 20px; opacity: 0.5;"></i>
+        const container = document.getElementById('promptsContainer');
+        if (container) {
+            container.innerHTML = `
+                <div style="text-align:center;padding:40px;color:#666;">
+                    <i class="fas fa-exclamation-triangle" style="font-size:3rem;margin-bottom:20px;opacity:0.5;"></i>
                     <h3>Unable to load prompts</h3>
                     <p>Please check your connection and try again</p>
-                    <button onclick="youtubePrompts.loadInitialPrompts()" class="cta-button" style="margin-top: 20px;">
+                    <button onclick="youtubePrompts.loadInitialPrompts()" class="cta-button" style="margin-top:20px;">
                         <i class="fas fa-redo"></i> Retry
                     </button>
-                </div>
-            `;
+                </div>`;
         }
     }
     showNoResults() {
-        const promptsContainer = document.getElementById('promptsContainer');
-        if (promptsContainer) {
-            promptsContainer.innerHTML = `
-                <div class="no-results" style="grid-column: 1 / -1; text-align: center; padding: 60px 20px;">
-                    <i class="fas fa-search" style="font-size: 3rem; color: #ccc; margin-bottom: 20px;"></i>
-                    <h3 style="color: #666; margin-bottom: 10px;">No prompts found</h3>
-                    <p style="color: #888;">Try adjusting your search or browse different categories</p>
-                    <button onclick="categoryManager.selectCategory('all')" 
-                            class="cta-button" 
-                            style="margin-top: 20px;">
-                        Show All Prompts
-                    </button>
-                </div>
-            `;
+        const container = document.getElementById('promptsContainer');
+        if (container) {
+            container.innerHTML = `
+                <div class="no-results" style="text-align:center;padding:60px 20px;">
+                    <i class="fas fa-search" style="font-size:3rem;color:#ccc;margin-bottom:20px;"></i>
+                    <h3 style="color:#666;margin-bottom:10px;">No prompts found</h3>
+                    <p style="color:#888;">Try adjusting your search or browse different categories</p>
+                </div>`;
         }
     }
     displayFilteredPrompts(filteredPrompts) {
-        const promptsContainer = document.getElementById('promptsContainer');
-        if (!promptsContainer) return;
-        promptsContainer.innerHTML = '';
+        const container = document.getElementById('promptsContainer');
+        if (!container) return;
+        container.innerHTML = '';
         this.loadedPrompts.clear();
         if (!filteredPrompts || filteredPrompts.length === 0) { this.showNoResults(); return; }
-        const initialPrompts = filteredPrompts.slice(0, this.promptsPerPage);
-        this.displayPrompts(initialPrompts, true);
+        const initial = filteredPrompts.slice(0, this.promptsPerPage);
+        this.displayPrompts(initial, true);
         this.filteredPrompts = filteredPrompts;
         this.hasMore = filteredPrompts.length > this.promptsPerPage;
     }
     filterByCategory(category) {
-        const filteredPrompts = allPrompts.filter(prompt => prompt.category === category);
-        this.displayFilteredPrompts(filteredPrompts);
+        this.displayFilteredPrompts(allPrompts.filter(p => p.category === category));
     }
     filterBySearchTerm(searchTerm) {
-        const filteredPrompts = allPrompts.filter(prompt => {
-            const searchLower = searchTerm.toLowerCase();
-            const title = (prompt.title || '').toLowerCase();
-            const promptText = (prompt.promptText || '').toLowerCase();
-            const keywords = prompt.keywords || [];
-            return title.includes(searchLower) || promptText.includes(searchLower) ||
-                keywords.some(keyword => keyword.toLowerCase().includes(searchLower));
-        });
-        this.displayFilteredPrompts(filteredPrompts);
+        const s = searchTerm.toLowerCase();
+        this.displayFilteredPrompts(allPrompts.filter(p => {
+            const title = (p.title || '').toLowerCase();
+            const text = (p.promptText || '').toLowerCase();
+            const keywords = p.keywords || [];
+            return title.includes(s) || text.includes(s) ||
+                keywords.some(k => k.toLowerCase().includes(s));
+        }));
     }
-    async refreshFeed() { await this.loadAllPrompts(); this.currentPage = 1; this.hasMore = true; this.loadedPrompts.clear(); await this.loadInitialPrompts(); }
+    async refreshFeed() {
+        await this.loadAllPrompts();
+        this.currentPage = 1;
+        this.hasMore = true;
+        this.loadedPrompts.clear();
+        this.filteredPrompts = null;
+        await this.loadInitialPrompts();
+    }
     startAutoRefresh() { setInterval(async () => { await this.refreshFeed(); }, 20 * 60 * 1000); }
     openPromptPage(promptId) {
         if (promptId && promptId !== 'unknown') {
-            const currentHost = window.location.hostname;
             let targetUrl = `/prompt/${promptId}`;
-            if (currentHost === 'promtseen.com' && window.location.hostname !== 'localhost') {
-                targetUrl = `https://promtseen.com/prompt/${promptId}`;
-            }
+            if (window.location.hostname === 'promtseen.com') targetUrl = `https://promtseen.com/prompt/${promptId}`;
             window.open(targetUrl, '_blank');
         }
     }
