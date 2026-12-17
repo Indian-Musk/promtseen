@@ -466,7 +466,7 @@ function generateAllAdsterraAds() {
 // ==================== DOWNLOAD APP BUTTON ====================
 const downloadAppCSS = `
 .floating-download-btn {
-    display: none !important;
+    display: flex !important;
     position: fixed;
     bottom: 30px;
     left: 50%;
@@ -7239,7 +7239,7 @@ function generateEnhancedPromptHTML(promptData, affiliates, creatorChannel = nul
   const prompt = promptData;
   const baseUrl = 'https://www.promtseen.com';
   const promptUrl = baseUrl + '/prompt/' + promptData.id;
-  const gaId = process.env.GOOGLE_ANALYTICS_ID || 'G-K4KXR4FZCP';
+  const gaId = process.env.GOOGLE_ANALYTICS_ID || 'G-PW4Z50GV4H';
   const isVideo = promptData.fileType === 'video' || promptData.videoUrl || promptData.category === 'video';
   const platformInfo = promptData.platformInfo || { name: 'AI Platform', strengths: [] };
 
@@ -7399,7 +7399,7 @@ function generateEnhancedPromptHTML(promptData, affiliates, creatorChannel = nul
 
   const downloadAppJS = `
 function downloadApp() {
-    const appUrl = 'https://apk.e-droid.net/apk/app4057785-93607p.apk?v=2';
+    const appUrl = 'https://www.appcreator24.com/app4272571-mo21w7';
     try {
         fetch('/api/track-download', {
             method: 'POST',
